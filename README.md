@@ -1,12 +1,28 @@
 # GPS Trip Tracker
 
-[![Tests](https://github.com/Ykpern/gps-trip-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/Ykpern/gps-trip-tracker/actions/workflows/tests.yml)
-
 A trip is more than a sequence of coordinates. This tracker reconstructs distance, elapsed time, movement segments and brief stops from synthetic position observations.
 
-## How it works
+[![Tests](https://github.com/Ykpern/gps-trip-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/Ykpern/gps-trip-tracker/actions/workflows/tests.yml)
+
+## A moving minute followed by a stop
+
+Three equatorial points span two minutes. Only the first interval changes longitude, giving about 1.112 km of travel, one minute stopped and a peak segment speed near 66.717 km/h.
+
+| Measurement | Result | Report field |
+| --- | --- | --- |
+| Trip distance, duration and geographic bounds | `{"distance_km": 1.112, "duration_min": 2.0, "avg_kmh": 33.36, "bounds": [0.0, 0.0, 0.0, 0.01]}` | `trip` |
+| Core stop duration | `60.0` | `stopped_seconds` |
+| Maximum segment speed in km/h | `66.717` | `engineering_analysis.max_speed` |
+
+`points` contains latitude/longitude in degrees and ISO timestamps; supply samples chronologically for segment analysis.
+
+Fixture: [`examples/scenario.json`](examples/scenario.json). Fields — `points`: array (3 items; object).
+
+## Distance is not average of speeds
 
 The geospatial module calculates great-circle distance with the haversine formula and the trip workflow summarizes timestamped points. The independent segment analyzer computes duration and speed between consecutive samples, identifying low-speed intervals as stops.
+
+Sum great-circle segment lengths and divide by elapsed trip time for the trip average. Segment speeds remain useful for stop detection because a stationary interval must contribute time but no distance.
 
 ### Timestamped segment analysis
 
@@ -30,136 +46,80 @@ flowchart TD
     K -->|No| L["Total stop time and maximum segment speed"]
 ```
 
-## Getting started
+## Interpretation limits
 
-**Requirements:** Python 3.12 (CI version). The repository has no third-party package installation step.
+GPS noise, map matching, elevation and real driving data are not included. Segment speed is an estimate between observations.
+
+Further work: Add GPS accuracy filtering, time-zone normalization, map visualization and live data adapters.
+
+## Repeat the experiment
+
+**Runtime:** Python 3.12; no external Python packages required.
 
 ```sh
 git clone https://github.com/Ykpern/gps-trip-tracker.git
 cd gps-trip-tracker
-```
-
-Run the complete example without starting a server:
-
-```sh
 python report_cli.py --input examples/scenario.json --output report.json
 ```
 
-For the interactive workbench, start the local service:
+The report prints to stdout; `--output` also saves JSON.
+
+## Implementation entry points
+
+| Module | Responsibility | Code entry points |
+| --- | --- | --- |
+| [`geospatial_math.py`](geospatial_math.py) | Calculate haversine segments | `distance`, `summarize` |
+| [`trip_report.py`](trip_report.py) | Trip and speed report (scenario orchestration) | `base_run`, `run` |
+| [`segment_analyzer.py`](segment_analyzer.py) | Identify motion and stop intervals | `analyze` |
+
+## Follow-up experiment
+
+Add a stationary point one minute later and compare cumulative distance with stop duration.
+
+<details>
+<summary>Run multiple inputs — optional local interfaces</summary>
+
+[`server.py`](server.py) and [`dashboard/`](dashboard/) provide the local editor:
 
 ```sh
 python server.py --port 8000
 ```
 
-Visit <http://127.0.0.1:8000>. The page loads a sample scenario, lets you edit its JSON, sends it to the local workflow and displays the returned report. Use the export feature to save a JSON result.
+Open <http://127.0.0.1:8000>; edit, run and export JSON.
 
-## Input and sample results
-
-`points` contains latitude/longitude in degrees and ISO timestamps; supply samples chronologically for segment analysis.
-
-| Field | Shape in the fixture |
-| --- | --- |
-| `points` | array (3 items; object) |
-
-The shipped input in `examples/scenario.json` is reproduced below.
-
-```json
-{
-  "points": [
-    {
-      "lat": 0,
-      "lon": 0,
-      "timestamp": "2026-01-01T10:00:00"
-    },
-    {
-      "lat": 0,
-      "lon": 0.01,
-      "timestamp": "2026-01-01T10:01:00"
-    },
-    {
-      "lat": 0,
-      "lon": 0.01,
-      "timestamp": "2026-01-01T10:02:00"
-    }
-  ]
-}
-```
-
-### What to look for in the report
-
-The values below come from an actual local run of the shipped fixture. Arrays and long objects are summarized where necessary; the full command output contains every field. Timings, random IDs or platform-dependent measurements can vary.
-
-| Result field | Meaning | Sample result |
-| --- | --- | --- |
-| `trip` | Trip distance, duration and geographic bounds | `{"distance_km": 1.112, "duration_min": 2.0, "avg_kmh": 33.36, "bounds": [0.0, 0.0, 0.0, 0.01]}` |
-| `stopped_seconds` | Core stop duration | `60.0` |
-| `engineering_analysis.max_speed` | Maximum segment speed in km/h | `66.717` |
-
-The `engineering_analysis` section comes from `segment_analyzer.py`. It uses the assumptions described in the implementation notes above.
-
-### Experiment
-
-Add a stationary point one minute later and compare cumulative distance with stop duration.
-
-## Repository map
-
-| File or directory | Responsibility |
-| --- | --- |
-| [`geospatial_math.py`](geospatial_math.py) | Calculate haversine segments. |
-| [`trip_report.py`](trip_report.py) | Parse the current scenario and assemble the primary and independent reports. |
-| [`segment_analyzer.py`](segment_analyzer.py) | Identify motion and stop intervals. |
-| [`examples/scenario.json`](examples/scenario.json) | Reproducible input used by the report and tests. |
-| `report_cli.py` | Offline JSON entry point, validation and optional atomic report output. |
-| `server.py` | Loopback HTTP API and static workbench assets. |
-| `client.py` | Local HTTP client with JSON responses and structured errors. |
-| `batch_runner.py` / `examples/batch.json` | Bounded concurrent execution and its runnable input. |
-| `dashboard/` | HTML, CSS and JavaScript for the scenario editor and report view. |
-| `test_*` | Standalone core tests plus scenario, analysis and integration verification. |
-| `.github/workflows/tests.yml` | CI commands for the repository. |
-
-## Local API and batch execution
-
-The service listens on loopback; it is for development rather than public deployment. While the server is running, the Python client can execute the same scenario through HTTP:
+In another terminal, run the [client](client.py) or [batch runner](batch_runner.py):
 
 ```sh
 python client.py --port 8000 --input examples/scenario.json --output report.json
+python batch_runner.py examples/batch.json --workers 2
 ```
 
-| Method | Endpoint | Behavior |
-| --- | --- | --- |
-| `GET` | `/api/info` | Project title and request-size metadata. |
-| `GET` | `/api/scenario` | Complete sample scenario. |
-| `POST` | `/api/run` | Accept one JSON scenario and return its report. |
-| `POST` | `/api/batch` | Accept `{ "items": [...], "workers": 2 }` and return ordered per-scenario results. |
+- Read: `GET /api/info`, `GET /api/scenario`
+- Execute: `POST /api/run`, `POST /api/batch` (body: `{"items": [...], "workers": 2}`)
+- Batch: ID + scenario per entry; 16 items, 4 workers maximum. Ordered results, isolated failures, successful-input SHA-256 fingerprints.
 
-Example of an equivalent request in PowerShell (with the server running):
+Raw HTTP request in PowerShell:
 
 ```powershell
 curl.exe -s -H "Content-Type: application/json" --data-binary "@examples/scenario.json" http://127.0.0.1:8000/api/run
 ```
 
-Run several scenarios locally without HTTP:
+These interfaces bind to loopback for local experimentation.
 
-```sh
-python batch_runner.py examples/batch.json --workers 2
-```
+</details>
 
-Each batch entry includes a unique ID and a scenario object. The batch runner accepts up to sixteen scenarios and four workers, preserves input order, isolates invalid entries and includes a SHA-256 fingerprint of each successful input. No report is written unless an output path is explicitly requested.
+## Reproduce the checks
 
-## Tests
-
-Core checks: Known great-circle distance and a two-point trip summary.
-
-The scenario and `segment_analyzer.py` tests check sample-specific behavior, the merged report and preservation of the input. Server and client tests make real loopback HTTP requests; the batch tests cover bounded execution, order and failure isolation.
-
-A regression check from [`test_segment_analyzer.py`](test_segment_analyzer.py) pins the following sample expectations (excerpt):
+[`test_segment_analyzer.py`](test_segment_analyzer.py) checks the sample invariants, including:
 
 ```python
 self.assertEqual(report['stop_seconds'], 60)
 self.assertEqual(len(report['segments']), 2)
 ```
 
-Run the same standalone test scripts configured in GitHub Actions:
+Core checks: Known great-circle distance and a two-point trip summary.
+
+Commands in [GitHub Actions](.github/workflows/tests.yml):
 
 ```sh
 python test_geospatial_math.py
@@ -169,9 +129,3 @@ python test_segment_analyzer.py
 python test_client.py
 python test_batch_runner.py
 ```
-
-## Scope and trade-offs
-
-GPS noise, map matching, elevation and real driving data are not included. Segment speed is an estimate between observations.
-
-A natural next step would be to add GPS accuracy filtering, time-zone normalization, map visualization and live data adapters.
