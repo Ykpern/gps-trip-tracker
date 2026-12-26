@@ -8,20 +8,27 @@ A trip is more than a sequence of coordinates. This tracker reconstructs distanc
 
 The geospatial module calculates great-circle distance with the haversine formula and the trip workflow summarizes timestamped points. The independent segment analyzer computes duration and speed between consecutive samples, identifying low-speed intervals as stops.
 
+### Timestamped segment analysis
+
+The segment analyzer computes distance and speed between adjacent observations, accumulating the time associated with low-speed segments.
+
 ```mermaid
 flowchart TD
-    A["Timestamped GPS coordinates"]
-    B["Calculate haversine segments"]
-    C["Identify motion and stop intervals"]
-    D["Trip and speed report"]
-    A --> B
-    A --> C
-    B --> D
-    C --> D
-    D --> E["CLI or local HTTP response"]
+    A["Chronological position samples"] --> B["Select adjacent coordinate pair"]
+    B --> C["Calculate timestamp difference"]
+    C --> D{"Positive elapsed time?"}
+    D -->|No| X["Reject non-increasing timestamps"]
+    D -->|Yes| E["Haversine distance"]
+    E --> F["Convert distance and duration to km per hour"]
+    F --> G{"Speed below stop threshold?"}
+    G -->|Yes| H["Add duration to stop time"]
+    G -->|No| I["Record moving segment"]
+    H --> J["Store segment metrics"]
+    I --> J
+    J --> K{"Pairs remain?"}
+    K -->|Yes| B
+    K -->|No| L["Total stop time and maximum segment speed"]
 ```
-
-The two branches use the same input. `segment_analyzer.py` contributes its own findings to the report assembled by `trip_report.py`, so the results can be inspected side by side.
 
 ## Getting started
 
